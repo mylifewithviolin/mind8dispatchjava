@@ -51,7 +51,7 @@ C実行ファイルは既存のビルドを使用し、この作業では再ビ�
 ## 検証
 
 - コンパイラ／実行環境: Eclipse Temurin `javac 20.0.2` / Java 20。
-- アプリケーションソースと `tests/RegressionTests.java` のUTF-8コンパイル: 成功、終了コード `0`。
+- アプリケーションソースと `tests/mind8dispacher/RegressionTests.java` のUTF-8コンパイル: 成功、終了コード `0`。
 - 実行コマンド: `java -cp build mind8dispacher.RegressionTests`
 - 結果: **14/14テスト成功**。
 - テスト内容: 関数テーブル登録API・全743番号照合、MCOパス解決と生データ分離、短いMCO拒否、両エンディアンMCO/EDI変換、メタデータ異常系、Mコード・LOC読取り、データ領域・スタック境界、Mind単語遷移、分岐、再開、終了コード、テキスト改行変換、hello出力、引数不足診断。
@@ -62,11 +62,13 @@ C実行ファイルは既存のビルドを使用し、この作業では再ビ�
 ```powershell
 $javac = 'C:\Program Files\Eclipse Adoptium\jdk-20.0.2.9-hotspot\bin\javac.exe'
 $java = 'C:\Program Files\Eclipse Adoptium\jdk-20.0.2.9-hotspot\bin\java.exe'
-& $javac -encoding UTF-8 -d build src\mind8dispacher\AccessPointer.java src\mind8dispacher\CFunctionTable.java src\mind8dispacher\Dispatcher.java src\mind8dispacher\LocTablePointer.java src\mind8dispacher\Main.java src\mind8dispacher\MCodePointer.java src\mind8dispacher\McoLoader.java src\mind8dispacher\StackPointer.java tests\RegressionTests.java
+& $javac -encoding UTF-8 -d build src\mind8dispacher\AccessPointer.java src\mind8dispacher\CFunctionTable.java src\mind8dispacher\Dispatcher.java src\mind8dispacher\LocTablePointer.java src\mind8dispacher\Main.java src\mind8dispacher\MCodePointer.java src\mind8dispacher\McoLoader.java src\mind8dispacher\StackPointer.java tests\mind8dispacher\RegressionTests.java
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $java -cp build mind8dispacher.RegressionTests
 exit $LASTEXITCODE
 ```
+
+VS Codeでのデバッグ実行: `.vscode/launch.json` の「Debug Main (hello.mco)」「Debug Main (choose .mco)」「Debug RegressionTests」を実行とデバッグビューから選択します。テストはJava言語サーバーのパッケージ規約に合わせて `tests/mind8dispacher/RegressionTests.java` に配置しています。
 
 ## 未完了範囲
 

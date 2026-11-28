@@ -73,6 +73,11 @@ public class MCodePointer {
         return Arrays.copyOfRange(data, offset, offset + count);
     }
 
+    void writeBytesAt(int offset, byte[] bytes) {
+        requireRange(offset, bytes.length);
+        System.arraycopy(bytes, 0, data, offset, bytes.length);
+    }
+
     public void appendBytes(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
         int previousLength = data.length;

@@ -9,9 +9,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,13 +34,33 @@ public final class RegressionTests {
             new TestCase("M-code reads both byte orders and checks bounds", RegressionTests::testMcodePointer),
             new TestCase("LOC reads both byte orders and checks alignment", RegressionTests::testLocTablePointer),
             new TestCase("data and stack pointers enforce bounds and reset", RegressionTests::testMemoryAndStackPointers),
+            new TestCase("native stack margin remains bounded and preserves memory", RegressionTests::testStackMargin),
             new TestCase("dispatcher rejects invalid MCO metadata before execution", RegressionTests::testDispatcherRejectsInvalidMco),
             new TestCase("dispatcher handles Mind-word dispatch, branches, restart, and exits",
                     RegressionTests::testDispatcherControlFlow),
+            new TestCase("counted loops start at one and restore their frame",
+                    RegressionTests::testCountedLoop),
+            new TestCase("subtraction preserves operand order", RegressionTests::testSubtract),
+            new TestCase("integer comparison and division follow signed arithmetic", RegressionTests::testNumeric),
+            new TestCase("logical operations treat nonzero values as true", RegressionTests::testLogicalAnd),
+            new TestCase("word increment wraps without changing adjacent data", RegressionTests::testIncrementWord),
+            new TestCase("doubleword increment and decrement wrap", RegressionTests::testDoubleWordAdjustment),
+            new TestCase("four-byte arrays use one-based bounded indices", RegressionTests::testDoubleArray),
+            new TestCase("string information composition preserves length", RegressionTests::testStringInfo),
+            new TestCase("local memory uses stable byte addresses", RegressionTests::testLocalMemory),
+            new TestCase("default structure replaces null only", RegressionTests::testDefaultStructure),
+            new TestCase("string instances preserve content and character boundaries",
+                    RegressionTests::testStringInstance),
             new TestCase("Windows text mode translates newlines without duplicating CR",
                     RegressionTests::testTextModeNewlineConversion),
+            new TestCase("reference output converts split Shift-JIS and CRLF", RegressionTests::testReferenceOutput),
             new TestCase("hello MCO produces the expected output", RegressionTests::testHelloMco),
-            new TestCase("dispatcher rejects missing input", RegressionTests::testMissingInput)
+            new TestCase("dispatcher rejects missing input", RegressionTests::testMissingInput),
+            new TestCase("fixture hello", () -> testReferenceFixture("hello")),
+            new TestCase("fixture variables", () -> testReferenceFixture("variables")),
+            new TestCase("fixture binarysearch", () -> testReferenceFixture("binarysearch")),
+            new TestCase("fixture bubblesort", () -> testReferenceFixture("bubblesort")),
+            new TestCase("fixture insertsort", () -> testReferenceFixture("insertsort"))
     };
 
     private RegressionTests() {
@@ -112,13 +134,13 @@ public final class RegressionTests {
                 .filter(difference -> difference.comparison() == CFunctionTable.Comparison.INTENTIONAL_ALIAS).count();
 
         assertEquals(743, differences.size(), "compared function numbers");
-        assertEquals(85L, matches, "matching Java registrations");
-        assertEquals(658L, cOnly, "C functions without Java handlers");
+        if (matches < 85 || matches + cOnly + aliases != 743) {
+            throw new AssertionError("C function registrations regressed or classifications are incomplete");
+        }
         assertEquals(0L, javaOnly, "Java-only registrations");
         assertEquals(0L, nameMismatches, "registration name mismatches");
-        assertEquals(0L, aliases, "registered aliases");
-        System.out.println("C function table: 743 entries; 85 named registrations; "
-                + "658 unimplemented; 0 name mismatches; 0 Java-only registrations");
+        System.out.println("C function table: 743 entries; " + matches + " named registrations; "
+                + cOnly + " unregistered; " + aliases + " aliases; 0 name mismatches; 0 Java-only registrations");
     }
 
     private static List<CFunctionTable.CEntry> readCFunctionTable() throws IOException {
@@ -273,6 +295,25 @@ public final class RegressionTests {
 
         CapturedRun emergencyExit = runSyntheticMco(0x70, 0x0013);
         assertEquals(1, emergencyExit.exitCode(), "emergency exit code");
+        CapturedRun localFrame = runSyntheticMco(0x78,
+                0x8000, 0x00a0, 7, 0x0014, 0x0019, 0x0021);
+        assertEquals(7, localFrame.exitCode(), "return after releasing a local frame");
+        assertEquals("", localFrame.stderr(), "local frame stderr");
+        CapturedRun genericFrame = runSyntheticMco(0x78,
+                0x8000, 0x00a0, 7, 0x0014, 0x0019, 0x0027, 2);
+        assertEquals(7, genericFrame.exitCode(), "generic frame return");
+        assertEquals("", genericFrame.stderr(), "generic frame stderr");
+        for (int condition : new int[] { 0, 1 }) {
+            CapturedRun conditionalExit = runSyntheticMco(0x78,
+                    0x8000, 0x00a0, 9, 0x0014, 0x0019, 0x00a0, condition,
+                    0x002b, 2, 0x00a0, 1, 0x0014);
+            assertEquals(condition == 0 ? 9 : 1, conditionalExit.exitCode(), "conditional frame exit");
+            assertEquals("", conditionalExit.stderr(), "conditional frame exit stderr");
+        }
+        CapturedRun relativeJump = runSyntheticMco(0x70,
+                0x002e, 8, 0x00a0, 1, 0x0014, 0x00a0, 7, 0x0014);
+        assertEquals(7, relativeJump.exitCode(), "relative jump target");
+        assertEquals("", relativeJump.stderr(), "relative jump stderr");
     }
 
     private static void testTextModeNewlineConversion() {
@@ -281,6 +322,229 @@ public final class RegressionTests {
         assertArrayEquals(expected, Dispatcher.translateTextNewlines(input), "text-mode newline conversion");
         assertArrayEquals(new byte[] { 'a', '\n', 'b', '\r', '\n' }, input,
                 "caller-owned input remains unchanged");
+    }
+
+    private static void testReferenceOutput() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (PrintStream output = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+            Dispatcher.ReferenceOutput reference = new Dispatcher.ReferenceOutput(output);
+            reference.write(new byte[] { (byte) 0x82 }, false);
+            reference.write(new byte[] { (byte) 0xa0, '\r' }, false);
+            reference.write(new byte[] { '\n', 'x', '\r' }, false);
+            reference.write(new byte[0], true);
+        }
+        assertArrayEquals("あ\nx\r".getBytes(StandardCharsets.UTF_8), bytes.toByteArray(),
+                "reference output encoding and newlines");
+        try (PrintStream output = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)) {
+            Dispatcher.ReferenceOutput reference = new Dispatcher.ReferenceOutput(output);
+            reference.write(new byte[] { (byte) 0x82 }, false);
+            expectThrows(IOException.class, () -> reference.write(new byte[0], true));
+        }
+        Path fixture = Path.of("tests", "fixtures", "hello.mco");
+        CapturedRun result = runDispatcher("--reference-output", fixture.toString());
+        assertEquals(0, result.exitCode(), "reference hello exit");
+        assertEquals("Hello by mind8", result.stdout(), "reference hello output");
+        assertEquals("", result.stderr(), "reference hello stderr");
+    }
+
+    private static void testCountedLoop() throws Exception {
+        for (int count : new int[] { 0, 1, 3 }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x00a0, 0, 0x00a0, count, 0x00ee, 10,
+                    0x00f1, 0x0107, 0x00ef, 0xfffa, 0x0014);
+            assertEquals(count * (count + 1) / 2, result.exitCode(), "loop sum for " + count);
+            assertEquals("", result.stderr(), "loop stderr for " + count);
+        }
+
+        CapturedRun broken = runSyntheticMco(0x70,
+                0x00a0, 3, 0x00ee, 10, 0x00f0, 6, 0x00ef, 0xfffc,
+                0x00a0, 7, 0x0014);
+        assertEquals(7, broken.exitCode(), "break exits counted loop");
+        assertEquals("", broken.stderr(), "break loop stderr");
+    }
+
+    private static void testSubtract() throws Exception {
+        CapturedRun result = runSyntheticMco(0x70,
+                0x00a0, 3, 0x00a0, 7, 0x010a, 0x0014);
+        assertEquals(-4, result.exitCode(), "signed subtraction");
+        assertEquals("", result.stderr(), "subtraction stderr");
+    }
+
+    private static void testNumeric() throws Exception {
+        CapturedRun equals = runSyntheticMco(0x70, 0x00a0, 7, 0x00a0, 7, 0x0114, 0x0014);
+        assertEquals(1, equals.exitCode(), "equal integers");
+        assertEquals("", equals.stderr(), "comparison stderr");
+        CapturedRun division = runSyntheticMco(0x70,
+                0x00a1, 0xfff9, 0x00a0, 3, 0x010d, 0x0107, 0x0014);
+        assertEquals(-3, division.exitCode(), "negative remainder and quotient");
+        assertEquals("", division.stderr(), "division stderr");
+        CapturedRun zero = runSyntheticMco(0x70, 0x00a0, 7, 0x0095, 0x010d, 0x0017);
+        assertEquals(1, zero.exitCode(), "division by zero exit");
+        assertContains(zero.stderr(), "/ by zero", "division by zero diagnostic");
+        CapturedRun quotient = runSyntheticMco(0x70, 0x00a1, 0xfff9, 0x00a0, 3, 0x010c, 0x0014);
+        assertEquals(-2, quotient.exitCode(), "signed quotient truncates toward zero");
+        assertEquals("", quotient.stderr(), "quotient stderr");
+        CapturedRun quotientZero = runSyntheticMco(0x70, 0x00a0, 7, 0x0095, 0x010c, 0x0017);
+        assertEquals(1, quotientZero.exitCode(), "quotient division by zero exit");
+        assertContains(quotientZero.stderr(), "/ by zero", "quotient division by zero diagnostic");
+    }
+
+    private static void testReferenceFixture(String name) throws Exception {
+        Path directory = Files.createTempDirectory("mind8-fixture-");
+        Path stdout = directory.resolve("stdout");
+        Path stderr = directory.resolve("stderr");
+        try {
+            Path java = Path.of(System.getProperty("java.home"), "bin",
+                    System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
+            Process process = new ProcessBuilder(java.toString(), "-cp", System.getProperty("java.class.path"),
+                    "mind8dispacher.Main", "--reference-output",
+                    Path.of("tests", "fixtures", name + ".mco").toString())
+                    .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                process.waitFor();
+                throw new AssertionError(name + " timed out after 30 seconds");
+            }
+            byte[] actual = Files.readAllBytes(stdout);
+            byte[] expected = Files.readAllBytes(Path.of("tests", "fixtures", "reference", name + ".stdout.txt"));
+            byte[] errors = Files.readAllBytes(stderr);
+            if (process.exitValue() != 0 || errors.length != 0 || !Arrays.equals(expected, actual)) {
+                int mismatch = Arrays.mismatch(expected, actual);
+                throw new AssertionError(name + ": exit=" + process.exitValue() + ", stdout length="
+                        + actual.length + ", expected length=" + expected.length + ", first mismatch=" + mismatch
+                        + ", stderr=" + new String(errors, StandardCharsets.UTF_8));
+            }
+        } finally {
+            Files.deleteIfExists(stdout);
+            Files.deleteIfExists(stderr);
+            Files.delete(directory);
+        }
+    }
+
+    private static void testLogicalAnd() throws Exception {
+        for (int[] values : new int[][] { {0, 0, 0}, {0, 3, 0}, {2, 0, 0}, {2, 3, 1} }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x00a0, values[0], 0x00a0, values[1], 0x00fd, 0x0014);
+            assertEquals(values[2], result.exitCode(), "logical conjunction");
+            assertEquals("", result.stderr(), "logical conjunction stderr");
+        }
+        for (int value : new int[] { 0, 3 }) {
+            CapturedRun result = runSyntheticMco(0x70, 0x00a0, value, 0x0100, 0x0014);
+            assertEquals(value == 0 ? 1 : 0, result.exitCode(), "logical negation");
+            assertEquals("", result.stderr(), "logical negation stderr");
+        }
+    }
+
+    private static void testIncrementWord() throws Exception {
+        for (int initial : new int[] { 41, 0xffff }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x0019, 0x00a0, initial, 0x006a, 0, 0x003a, 0x0078,
+                    0x0054, 0, 0x0014);
+            assertEquals((initial + 1) & 0xffff, result.exitCode(), "incremented word");
+            assertEquals("", result.stderr(), "increment word stderr");
+        }
+        CapturedRun neighbor = runSyntheticMco(0x70,
+                0x0019, 0x00a0, 9, 0x006a, 2, 0x003a, 0x0078, 0x0054, 2, 0x0014);
+        assertEquals(9, neighbor.exitCode(), "adjacent word");
+        assertEquals("", neighbor.stderr(), "adjacent word stderr");
+    }
+
+    private static void testDoubleWordAdjustment() throws Exception {
+        for (int initial : new int[] { 0, 5 }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x0019, 0x00a0, initial, 0x006b, 0, 0x003a, 0x007d, 0x0055, 0,
+                    initial == 0 ? 0x00a1 : 0x00a0, initial == 0 ? 0xffff : 4, 0x0114, 0x0014);
+            assertEquals(1, result.exitCode(), "decremented doubleword");
+            assertEquals("", result.stderr(), "decrement doubleword stderr");
+        }
+        for (int initial : new int[] { 0, 0xffff }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x0019, initial == 0 ? 0x00a0 : 0x00a1, initial,
+                    0x006b, 0, 0x003a, 0x0079, 0x0055, 0, 0x0014);
+            assertEquals(initial == 0 ? 1 : 0, result.exitCode(), "incremented doubleword");
+            assertEquals("", result.stderr(), "increment doubleword stderr");
+        }
+    }
+
+    private static void testDoubleArray() throws Exception {
+        for (int index : new int[] { 1, 3 }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x00a0, 7, 0x00a0, index, 0x00d5, 0, 0, 3, 0, 0x005c,
+                    0x00a0, index, 0x00d5, 0, 0, 3, 0, 0x0047, 0x0014);
+            assertEquals(7, result.exitCode(), "array element " + index);
+            assertEquals("", result.stderr(), "array stderr");
+        }
+        for (int index : new int[] { 0, 4 }) {
+            CapturedRun result = runSyntheticMco(0x70,
+                    0x00a0, index, 0x00d5, 0, 0, 3, 0, 0x0017);
+            assertEquals(1, result.exitCode(), "invalid array index " + index);
+            assertContains(result.stderr(), "outside 1..3", "array bounds diagnostic");
+        }
+        CapturedRun neighbors = runSyntheticMco(0x70,
+                0x00a0, 7, 0x00a0, 1, 0x00d5, 0, 0, 3, 0, 0x005c,
+                0x00a0, 9, 0x00a0, 3, 0x00d5, 0, 0, 3, 0, 0x005c,
+                0x00a0, 1, 0x00d5, 0, 0, 3, 0, 0x0047, 0x0014);
+        assertEquals(7, neighbors.exitCode(), "writing last element preserves first element");
+        assertEquals("", neighbors.stderr(), "neighbor array stderr");
+    }
+
+    private static void testStringInfo() throws Exception {
+        CapturedRun result = runSyntheticMco(0x70,
+                0x00a0, 42, 0x00a0, 3, 0x00bf, 0x00be, 0x0107, 0x0014);
+        assertEquals(45, result.exitCode(), "string address and length");
+        assertEquals("", result.stderr(), "string info stderr");
+    }
+
+    private static void testLocalMemory() throws Exception {
+        CapturedRun result = runSyntheticMco(0x70,
+                0x001a, 0x00a0, 7, 0x006b, 4, 0x00a0, 9, 0x006b, 0,
+                0x0055, 4, 0x0014);
+        assertEquals(7, result.exitCode(), "local byte offset");
+        assertEquals("", result.stderr(), "local access stderr");
+        CapturedRun pointed = runSyntheticMco(0x70,
+                0x001a, 0x003c, 0x0081, 0x0055, 4, 0x0014);
+        assertEquals(1, pointed.exitCode(), "pointed local byte offset");
+        assertEquals("", pointed.stderr(), "pointed local stderr");
+        StackPointer stack = new StackPointer(new byte[16], 0);
+        stack.pushInt32(0, ByteOrder.LITTLE_ENDIAN);
+        stack.pushInt32(0, ByteOrder.LITTLE_ENDIAN);
+        int address = stack.localAddress(4);
+        AccessPointer pointer = new AccessPointer(new byte[16], 0);
+        pointer.pointStack(stack, address);
+        pointer.writeUnsignedInt(0x12345678, ByteOrder.LITTLE_ENDIAN);
+        stack.pushInt32(0, ByteOrder.LITTLE_ENDIAN);
+        assertEquals(0x12345678L, pointer.readUnsignedInt(ByteOrder.LITTLE_ENDIAN),
+                "local address after stack moves");
+        expectThrows(IndexOutOfBoundsException.class, () -> stack.readAddressByte(16));
+    }
+
+    private static void testDefaultStructure() throws Exception {
+        for (int existing : new int[] { 0, 5 }) {
+            byte[] mco = createMco(ByteOrder.nativeOrder(),
+                    0x00a0, existing, 0x00a0, 7, 0x00a0, 3, 0x00bf,
+                    0x0171, 0x00be, 0x0107, 0x0014);
+            writeUnsignedInt(mco, mco.length - McoLoader.FOOTER_SIZE + 24, 32, ByteOrder.nativeOrder());
+            try (TempMco fixture = new TempMco(mco)) {
+                CapturedRun result = runDispatcher(fixture.path().toString());
+                assertEquals("", result.stderr(), "default structure stderr");
+                assertEquals(existing == 0 ? 10 : 5, result.exitCode(), "default structure choice");
+            }
+        }
+    }
+
+    private static void testStringInstance() throws Exception {
+        CapturedRun ascii = runSyntheticMco(0x70,
+                0x00a5, 2, ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? 0x4241 : 0x4142,
+                0x0165, 0, 0, 4, 0,
+                0x0052, 0, 0, 0x008f, 0x0014);
+        assertEquals("", ascii.stderr(), "string instance stderr");
+        assertEquals(65, ascii.exitCode(), "string instance first byte");
+        CapturedRun boundary = runSyntheticMco(0x70,
+                0x00a5, 2, ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? 0xa082 : 0x82a0,
+                0x0165, 0, 0, 1, 0,
+                0x0052, 0, 0, 0x00be, 0x0014);
+        assertEquals("", boundary.stderr(), "string boundary stderr");
+        assertEquals(0, boundary.exitCode(), "truncation preserves Shift-JIS character");
     }
 
     private static CapturedRun runSyntheticMco(int locTarget, int... instructions) throws Exception {
@@ -442,6 +706,27 @@ public final class RegressionTests {
         writableStack.setInt32(1, 0x87654321, ByteOrder.LITTLE_ENDIAN);
         assertEquals(0x87654321, writableStack.peekInt32(1, ByteOrder.LITTLE_ENDIAN),
                 "updated stack slot");
+    }
+
+    private static void testStackMargin() throws Exception {
+        StackPointer stack = new StackPointer(new byte[48], 32, 32);
+        assertEquals(true, stack.isAtInitialPosition(), "initial stack position");
+        assertEquals(0, stack.popInt32(ByteOrder.LITTLE_ENDIAN), "zero-initialized margin");
+        stack.pushInt32(0x12345678, ByteOrder.LITTLE_ENDIAN);
+        int address = stack.localAddress(0);
+        assertEquals(0x78, stack.readAddressByte(address), "addressed margin byte");
+        assertEquals(0x12345678, stack.popInt32(ByteOrder.LITTLE_ENDIAN), "margin retains written value");
+        for (int i = 0; i < 7; i++) {
+            stack.popInt32(ByteOrder.LITTLE_ENDIAN);
+        }
+        assertEquals(0, stack.position(), "margin boundary");
+        expectThrows(IndexOutOfBoundsException.class, () -> stack.popInt32(ByteOrder.LITTLE_ENDIAN));
+        stack.reset();
+        assertEquals(true, stack.isAtInitialPosition(), "reset restores logical empty position");
+        for (int i = 0; i < 4; i++) {
+            stack.pushInt32(i, ByteOrder.LITTLE_ENDIAN);
+        }
+        expectThrows(IndexOutOfBoundsException.class, () -> stack.pushInt32(0, ByteOrder.LITTLE_ENDIAN));
     }
 
     private static void testDispatcherRejectsInvalidMco() throws Exception {

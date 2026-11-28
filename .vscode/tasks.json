@@ -41,7 +41,7 @@
 				"src/mind8dispacher/MCodePointer.java",
 				"src/mind8dispacher/McoLoader.java",
 				"src/mind8dispacher/StackPointer.java",
-				"tests/RegressionTests.java"
+				"tests/mind8dispacher/RegressionTests.java"
 			],
 			"problemMatcher": [
 				"$javac"

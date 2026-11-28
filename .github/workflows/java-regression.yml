@@ -15,6 +15,6 @@ jobs:
           distribution: temurin
           java-version: '20'
       - name: Compile application and regression tests
-        run: javac -encoding UTF-8 -d build src/mind8dispacher/*.java tests/RegressionTests.java
+        run: javac -encoding UTF-8 -d build src/mind8dispacher/*.java tests/mind8dispacher/RegressionTests.java
       - name: Run regression tests
         run: java -cp build mind8dispacher.RegressionTests

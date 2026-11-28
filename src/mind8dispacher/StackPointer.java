@@ -6,14 +6,20 @@ import java.util.Objects;
 public class StackPointer {
     private final byte[] data;
     private final int baseIndex;
+    private final int initialIndex;
     private int index;
 
     public StackPointer(byte[] data, int index) {
+        this(data, index, 0);
+    }
+
+    StackPointer(byte[] data, int index, int underflowMargin) {
         this.data = Objects.requireNonNull(data, "data");
-        if (index < 0 || index > data.length) {
+        if (underflowMargin < 0 || index < underflowMargin || index > data.length) {
             throw new IndexOutOfBoundsException("Invalid stack byte offset: " + index);
         }
-        this.baseIndex = index;
+        this.baseIndex = index - underflowMargin;
+        this.initialIndex = index;
         this.index = index;
     }
 
@@ -119,7 +125,7 @@ public class StackPointer {
     }
 
     public void reset() {
-        index = baseIndex;
+        index = initialIndex;
     }
 
     public void moveSlots(int slots) {
@@ -141,6 +147,36 @@ public class StackPointer {
 
     public int position() {
         return index;
+    }
+
+    boolean isAtInitialPosition() {
+        return index == initialIndex;
+    }
+
+    int localAddress(int byteOffset) {
+        if (byteOffset < 0) {
+            throw new IndexOutOfBoundsException("Negative local byte offset: " + byteOffset);
+        }
+        return Math.addExact(data.length - index, byteOffset);
+    }
+
+    int readAddressByte(int address) {
+        return Byte.toUnsignedInt(data[addressIndex(address)]);
+    }
+
+    void writeAddressByte(int address, int value) {
+        data[addressIndex(address)] = (byte) value;
+    }
+
+    private int addressIndex(int address) {
+        if (address < 0) {
+            throw new IndexOutOfBoundsException("Negative stack address: " + address);
+        }
+        long offset = (long) data.length - Integer.BYTES - (address & ~3) + (address & 3);
+        if (offset < baseIndex || offset >= data.length) {
+            throw new IndexOutOfBoundsException("Stack address outside allocated storage: " + address);
+        }
+        return (int) offset;
     }
 
     private void requirePush(int length) {
