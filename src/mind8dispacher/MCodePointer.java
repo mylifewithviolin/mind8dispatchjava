@@ -78,6 +78,16 @@ public class MCodePointer {
         System.arraycopy(bytes, 0, data, offset, bytes.length);
     }
 
+    int readUnsignedByteAt(int offset) {
+        requireRange(offset, 1);
+        return Byte.toUnsignedInt(data[offset]);
+    }
+
+    void writeByteAt(int offset, int value) {
+        requireRange(offset, 1);
+        data[offset] = (byte) value;
+    }
+
     public void appendBytes(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
         int previousLength = data.length;
@@ -100,8 +110,8 @@ public class MCodePointer {
         return data.length;
     }
 
-    private void requireRange(int offset, int length) {
-        if (offset < 0 || length > data.length - offset) {
+    void requireRange(int offset, int length) {
+        if (offset < 0 || length < 0 || length > data.length - offset) {
             throw new IndexOutOfBoundsException("M-code read exceeds the available data at byte " + offset);
         }
     }

@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Arrays;
+import java.util.function.IntBinaryOperator;
 
 public class Dispatcher {
     private static final int O_BINARY = 0x8000;
@@ -114,13 +115,12 @@ public class Dispatcher {
         cFunctions.register(0x0026, "zzExit7L", () -> exitFrame(7));
         cFunctions.register(0x0027, "zzExit", () ->
                 exitFrame(mcodePointer.readUnsignedWord(mcodeByteOrder)));
-        cFunctions.register(0x002b, "zzNotIfExit", () -> {
-            if (popInteger() != 0) {
-                mcodePointer.readUnsignedWord(mcodeByteOrder);
-            } else {
-                exitFrame(mcodePointer.readUnsignedWord(mcodeByteOrder));
-            }
-        });
+        cFunctions.register(0x0028, "zzIfExit", () -> conditionalExit(true, null));
+        cFunctions.register(0x0029, "zzIf0Exit", () -> conditionalExit(true, 0));
+        cFunctions.register(0x002a, "zzIf1Exit", () -> conditionalExit(true, 1));
+        cFunctions.register(0x002b, "zzNotIfExit", () -> conditionalExit(false, null));
+        cFunctions.register(0x002c, "zzNotIf0Exit", () -> conditionalExit(false, 0));
+        cFunctions.register(0x002d, "zzNotIf1Exit", () -> conditionalExit(false, 1));
         cFunctions.register(0x002e, "zzJmpRelative", () ->
                 mcodePointer.seek(Math.addExact(mcodePointer.position(),
                         mcodePointer.peekSignedWord(mcodeByteOrder))));
@@ -144,46 +144,103 @@ public class Dispatcher {
                 dataPointer.pointStack(returnStackPointer,
                         returnStackPointer.localAddress(mcodePointer.readUnsignedWord(mcodeByteOrder))));
         cFunctions.register(0x0043, "zzPushLocalAddrPlusSize", this::pushLocalAddressAndSize);
+        cFunctions.registerAlias(0x0044, "zzPushLocalAddrPlusSize", 0x0043);
+        cFunctions.register(0x0045, "zzPushBvar", () -> pushQuad(dataPointer.peekUnsignedByte()));
+        cFunctions.register(0x0046, "zzPushWvar", () -> pushQuad(dataPointer.readUnsignedShort(mcodeByteOrder)));
         cFunctions.register(0x0047, "zzPushDvar", () -> pushQuad((int) dataPointer.readUnsignedInt(mcodeByteOrder)));
-        cFunctions.register(0x004d, "zzReadWvar", this::readWordVariable);
-        cFunctions.register(0x004e, "zzReadDvar", this::readDoubleVariable);
-        cFunctions.register(0x0052, "zzReadJvar", this::readStringVariable);
+        cFunctions.register(0x0048, "zzPushLvar", () -> readDataPair(accessAddress(), false));
+        cFunctions.register(0x0049, "zzPushQvar", () -> readDataPair(accessAddress(), true));
+        cFunctions.register(0x004a, "zzPushSvar", () -> readDataPair(accessAddress(), true));
+        cFunctions.register(0x004b, "zzPushJvar", () -> {
+            readStringVariable(accessAddress());
+            dataPointer.advance(2 * Integer.BYTES);
+        });
+        cFunctions.register(0x004c, "zzReadBvar", () -> readDataVariable(1));
+        cFunctions.register(0x004d, "zzReadWvar", () -> readDataVariable(2));
+        cFunctions.register(0x004e, "zzReadDvar", () -> readDataVariable(4));
+        cFunctions.register(0x004f, "zzReadLvar", () -> readDataPair(readDataAddressFromMcode(), false));
+        cFunctions.register(0x0050, "zzReadQvar", () -> readDataPair(readDataAddressFromMcode(), true));
+        cFunctions.register(0x0051, "zzReadSvar", () -> readDataPair(readDataAddressFromMcode(), true));
+        cFunctions.register(0x0052, "zzReadJvar", () -> readStringVariable(readDataAddressFromMcode()));
         cFunctions.register(0x0053, "zzReadBvarLocal", () -> readLocalVariable(1));
         cFunctions.register(0x0054, "zzReadWvarLocal", () -> readLocalVariable(2));
         cFunctions.register(0x0055, "zzReadDvarLocal", () -> readLocalVariable(4));
-        cFunctions.register(0x0058, "zzReadSvarLocal", this::readLocalStringInfo);
+        cFunctions.register(0x0056, "zzReadLvarLocal", () -> readDataPair(readLocalAddressFromMcode(), false));
+        cFunctions.register(0x0057, "zzReadQvarLocal", () -> readDataPair(readLocalAddressFromMcode(), true));
+        cFunctions.register(0x0058, "zzReadSvarLocal", () -> readDataPair(readLocalAddressFromMcode(), true));
+        cFunctions.register(0x0059, "zzReadJvarLocal", () -> readStringVariable(readLocalAddressFromMcode()));
+        cFunctions.register(0x005a, "zzPopBvar", () -> dataPointer.writeCurrentByte(popInteger() & 0xff));
+        cFunctions.register(0x005b, "zzPopWvar", () ->
+                dataPointer.writeUnsignedShort(popInteger() & 0xffff, mcodeByteOrder));
         cFunctions.register(0x005c, "zzPopDvar", () -> {
             dataStackPointer.popInt32(mcodeByteOrder);
             dataPointer.writeUnsignedInt(Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder)),
                     mcodeByteOrder);
         });
-        cFunctions.register(0x0063, "zzWriteBvar", this::writeByteVariable);
-        cFunctions.register(0x0064, "zzWriteWvar", this::writeWordVariable);
-        cFunctions.register(0x0065, "zzWriteDvar", this::writeDoubleVariable);
-        cFunctions.register(0x0066, "zzWriteLvar", this::writeLongVariable);
-        cFunctions.register(0x0067, "zzWriteQvar", this::writeQuadVariable);
-        cFunctions.register(0x0068, "zzWriteSvar", this::writeStringVariable);
+        cFunctions.register(0x005d, "zzPopLvar", () -> writeDataPair(accessAddress(), false));
+        cFunctions.register(0x005e, "zzPopQvar", () -> writeDataPair(accessAddress(), true));
+        cFunctions.register(0x005f, "zzPopSvar", () -> writeDataPair(accessAddress(), true));
+        cFunctions.register(0x0060, "zzPopMemory", () -> copyMemory(false));
+        cFunctions.registerAlias(0x0061, "zzPopMemory", 0x0060);
+        cFunctions.register(0x0062, "zzPopMemoryWithResult", () -> copyMemory(true));
+        cFunctions.register(0x0063, "zzWriteBvar", () -> writeDataVariable(1));
+        cFunctions.register(0x0064, "zzWriteWvar", () -> writeDataVariable(2));
+        cFunctions.register(0x0065, "zzWriteDvar", () -> writeDataVariable(4));
+        cFunctions.register(0x0066, "zzWriteLvar", () -> writeDataPair(readDataAddressFromMcode(), false));
+        cFunctions.register(0x0067, "zzWriteQvar", () -> writeDataPair(readDataAddressFromMcode(), true));
+        cFunctions.register(0x0068, "zzWriteSvar", () -> writeDataPair(readDataAddressFromMcode(), true));
         cFunctions.register(0x0069, "zzWriteBvarLocal", () -> writeLocalVariable(1));
         cFunctions.register(0x006a, "zzWriteWvarLocal", () -> writeLocalVariable(2));
         cFunctions.register(0x006b, "zzWriteDvarLocal", () -> writeLocalVariable(4));
-        cFunctions.register(0x006c, "zzWriteLvarLocal", () -> writeLocalPair(false));
-        cFunctions.register(0x006d, "zzWriteQvarLocal", () -> writeLocalPair(true));
-        cFunctions.register(0x006e, "zzWriteSvarLocal", () -> writeLocalPair(true));
-        cFunctions.register(0x008f, "byteLoad", this::byteLoad);
+        cFunctions.register(0x006c, "zzWriteLvarLocal", () -> writeDataPair(readLocalAddressFromMcode(), false));
+        cFunctions.register(0x006d, "zzWriteQvarLocal", () -> writeDataPair(readLocalAddressFromMcode(), true));
+        cFunctions.register(0x006e, "zzWriteSvarLocal", () -> writeDataPair(readLocalAddressFromMcode(), true));
+        cFunctions.register(0x006f, "zzClearBvar", () -> dataPointer.writeCurrentByte(0));
         cFunctions.register(0x0070, "zzClearWvar", () -> dataPointer.writeUnsignedShort(0, mcodeByteOrder));
         cFunctions.register(0x0071, "zzClearDvar", () -> dataPointer.writeUnsignedInt(0, mcodeByteOrder));
+        cFunctions.register(0x0072, "zzClearLvar", () -> writeAccessLong(0));
+        cFunctions.register(0x0073, "zzClearFvar", () -> writeAccessLong(0));
         cFunctions.register(0x0074, "zzClearSvar", this::clearStringVariable);
+        cFunctions.register(0x0075, "zzClearMemory", this::clearMemory);
+        cFunctions.registerAlias(0x0076, "zzClearMemory", 0x0075);
+        cFunctions.register(0x0077, "zzIncBvar", () ->
+                dataPointer.writeCurrentByte((dataPointer.peekUnsignedByte() + 1) & 0xff));
         cFunctions.register(0x0078, "zzIncWvar", () ->
                 dataPointer.writeUnsignedShort((dataPointer.readUnsignedShort(mcodeByteOrder) + 1) & 0xffff,
                         mcodeByteOrder));
         cFunctions.register(0x0079, "zzIncDvar", () ->
                 dataPointer.writeUnsignedInt((dataPointer.readUnsignedInt(mcodeByteOrder) + 1) & 0xffff_ffffL,
                         mcodeByteOrder));
+        cFunctions.register(0x007a, "zzIncLvar", () -> writeAccessLong(readAccessLong() + 1));
+        cFunctions.register(0x007b, "zzDecBvar", () ->
+                dataPointer.writeCurrentByte((dataPointer.peekUnsignedByte() - 1) & 0xff));
+        cFunctions.register(0x007c, "zzDecWvar", () ->
+                dataPointer.writeUnsignedShort((dataPointer.readUnsignedShort(mcodeByteOrder) - 1) & 0xffff,
+                        mcodeByteOrder));
         cFunctions.register(0x007d, "zzDecDvar", () ->
                 dataPointer.writeUnsignedInt((dataPointer.readUnsignedInt(mcodeByteOrder) - 1) & 0xffff_ffffL,
                         mcodeByteOrder));
+        cFunctions.register(0x007e, "zzDecLvar", () -> writeAccessLong(readAccessLong() - 1));
+        cFunctions.register(0x007f, "zzSetBvar", () -> dataPointer.writeCurrentByte(1));
         cFunctions.register(0x0080, "zzSetWvar", () -> dataPointer.writeUnsignedShort(1, mcodeByteOrder));
         cFunctions.register(0x0081, "zzSetDvar", () -> dataPointer.writeUnsignedInt(1, mcodeByteOrder));
+        cFunctions.register(0x0082, "zzSetLvar", () -> writeAccessLong(1));
+        cFunctions.register(0x0085, "zzAddBvar", () -> adjustAccessInteger(1, false));
+        cFunctions.register(0x0086, "zzAddWvar", () -> adjustAccessInteger(2, false));
+        cFunctions.register(0x0087, "zzAddDvar", () -> adjustAccessInteger(4, false));
+        cFunctions.register(0x0088, "zzAddLvar", () -> adjustAccessLong(false));
+        cFunctions.register(0x0089, "zzAddFvar", () -> adjustAccessFloat(false));
+        cFunctions.register(0x008a, "zzSubBvar", () -> adjustAccessInteger(1, true));
+        cFunctions.register(0x008b, "zzSubWvar", () -> adjustAccessInteger(2, true));
+        cFunctions.register(0x008c, "zzSubDvar", () -> adjustAccessInteger(4, true));
+        cFunctions.register(0x008d, "zzSubLvar", () -> adjustAccessLong(true));
+        cFunctions.register(0x008e, "zzSubFvar", () -> adjustAccessFloat(true));
+        cFunctions.register(0x008f, "byteLoad", () -> loadMemoryValue(1));
+        cFunctions.register(0x0090, "wordLoad", () -> loadMemoryValue(2));
+        cFunctions.register(0x0091, "doubleLoad", () -> loadMemoryValue(4));
+        cFunctions.register(0x0092, "byteStore", () -> storeMemoryValue(1));
+        cFunctions.register(0x0093, "wordStore", () -> storeMemoryValue(2));
+        cFunctions.register(0x0094, "doubleStore", () -> storeMemoryValue(4));
         for (int number = 0x0095; number <= 0x009f; number++) {
             int value = number - 0x0095;
             cFunctions.register(number, "zz" + value, () -> pushQuad(value));
@@ -193,7 +250,9 @@ public class Dispatcher {
                 pushQuad(0xffff_0000 | mcodePointer.readUnsignedWord(mcodeByteOrder)));
         cFunctions.register(0x00a2, "zzDouble", () ->
                 pushQuad((int) mcodePointer.readUnsignedInt(mcodeByteOrder)));
-        cFunctions.register(0x00a5, "zzSliteralEven", this::pushStringLiteral);
+        cFunctions.register(0x00a3, "zzQuad", this::pushQuadLiteral);
+        cFunctions.register(0x00a4, "zzSliteralOdd", () -> pushStringLiteral(true));
+        cFunctions.register(0x00a5, "zzSliteralEven", () -> pushStringLiteral(false));
         cFunctions.register(0x00be, "mojiretuJyouhouBunkai", this::splitStringInfo);
         cFunctions.register(0x00bf, "mojiretuJyouhouGousei", this::composeStringInfo);
         cFunctions.register(0x00ec, "zzIf", this::ifBranch);
@@ -202,6 +261,13 @@ public class Dispatcher {
         cFunctions.register(0x00ef, "zzLoop", this::loop);
         cFunctions.register(0x00f0, "zzBreakLoop", this::breakLoop);
         cFunctions.register(0x00f1, "kaisu", () -> pushQuad(returnStackPointer.peekInt32(0, mcodeByteOrder)));
+        cFunctions.register(0x00f2, "kaisuM1", () -> pushReturnCount(0, -1));
+        cFunctions.register(0x00f3, "kaisuP1", () -> pushReturnCount(0, 1));
+        cFunctions.register(0x00f4, "zenKausu", () -> pushReturnCount(1, 0));
+        cFunctions.register(0x00f5, "sotogawaKaisu", () -> pushReturnCount(2, 0));
+        cFunctions.register(0x00f6, "sotogawaKaisuM1", () -> pushReturnCount(2, -1));
+        cFunctions.register(0x00f7, "sotogawaKaisuP1", () -> pushReturnCount(2, 1));
+        cFunctions.register(0x00f8, "sotogawaZenKaisu", () -> pushReturnCount(3, 0));
         cFunctions.register(0x00fd, "zzKatu", () -> {
             int right = popInteger();
             int left = popInteger();
@@ -211,6 +277,10 @@ public class Dispatcher {
             int right = popInteger();
             int left = popInteger();
             pushQuad(left != 0 || right != 0 ? 1 : 0);
+        });
+        cFunctions.register(0x00ff, "isTrue", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, value != 0 ? 1 : 0, mcodeByteOrder);
         });
         cFunctions.register(0x0100, "isFalse", () -> {
             int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
@@ -238,6 +308,11 @@ public class Dispatcher {
             int value = dataStackPointer.popInt32(mcodeByteOrder);
             adjustStackValue(-value);
         });
+        cFunctions.register(0x010b, "kake", () -> {
+            int multiplier = popInteger();
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, value * multiplier, mcodeByteOrder);
+        });
         cFunctions.register(0x010c, "waru", () -> {
             int divisor = popInteger();
             int dividend = dataStackPointer.peekInt32(1, mcodeByteOrder);
@@ -248,6 +323,17 @@ public class Dispatcher {
             int dividend = popInteger();
             pushQuad(dividend % divisor);
             pushQuad(dividend / divisor);
+        });
+        cFunctions.register(0x010e, "syouToAmari", () -> {
+            int divisor = popInteger();
+            int dividend = popInteger();
+            pushQuad(dividend / divisor);
+            pushQuad(dividend % divisor);
+        });
+        cFunctions.register(0x010f, "amari", () -> {
+            int divisor = popInteger();
+            int dividend = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, dividend % divisor, mcodeByteOrder);
         });
         cFunctions.register(0x0110, "tiisai", () -> {
             int right = popInteger();
@@ -279,22 +365,128 @@ public class Dispatcher {
             int left = popInteger();
             pushQuad(left != right ? 1 : 0);
         });
+        cFunctions.register(0x0116, "tisaiHou", () -> {
+            int right = popInteger();
+            int left = popInteger();
+            pushQuad(Math.min(left, right));
+        });
+        cFunctions.register(0x0117, "ookiiHou", () -> {
+            int right = popInteger();
+            int left = popInteger();
+            pushQuad(Math.max(left, right));
+        });
+        cFunctions.register(0x0118, "isHanni", () -> {
+            int maximum = popInteger();
+            int minimum = popInteger();
+            int value = popInteger();
+            pushQuad(value >= minimum && value <= maximum ? 1 : 0);
+        });
+        cFunctions.register(0x0119, "dotirakaniHitosii", () -> {
+            int second = popInteger();
+            int first = popInteger();
+            int value = popInteger();
+            pushQuad(value == first || value == second ? 1 : 0);
+        });
         cFunctions.register(0x011a, "fusu", () -> pushQuad(-popInteger()));
+        cFunctions.register(0x011b, "zettaiti", () -> pushQuad(Math.abs(popInteger())));
         cFunctions.register(0x011c, "fukusya", () -> {
             int high = dataStackPointer.peekInt32(0, mcodeByteOrder);
             int low = dataStackPointer.peekInt32(1, mcodeByteOrder);
             dataStackPointer.pushInt32(low, mcodeByteOrder);
             dataStackPointer.pushInt32(high, mcodeByteOrder);
         });
+        cFunctions.register(0x011d, "pairDeFukusya", () -> {
+            int secondHigh = dataStackPointer.peekInt32(0, mcodeByteOrder);
+            int secondLow = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            int firstHigh = dataStackPointer.peekInt32(2, mcodeByteOrder);
+            int firstLow = dataStackPointer.peekInt32(3, mcodeByteOrder);
+            dataStackPointer.pushInt32(firstLow, mcodeByteOrder);
+            dataStackPointer.pushInt32(firstHigh, mcodeByteOrder);
+            dataStackPointer.pushInt32(secondLow, mcodeByteOrder);
+            dataStackPointer.pushInt32(secondHigh, mcodeByteOrder);
+        });
         cFunctions.register(0x011e, "koukan", this::swapValues);
+        cFunctions.register(0x011f, "isSei", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, value >= 0 ? 1 : 0, mcodeByteOrder);
+        });
+        cFunctions.register(0x0120, "isSeiNoKazu", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, value > 0 ? 1 : 0, mcodeByteOrder);
+        });
         cFunctions.register(0x0121, "isFu", () -> {
             int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
             dataStackPointer.setInt32(1, value < 0 ? 1 : 0, mcodeByteOrder);
         });
         cFunctions.register(0x0122, "sute", () -> dataStackPointer.moveSlots(2));
+        cFunctions.register(0x0123, "nibannmeWoSute", () -> {
+            int high = dataStackPointer.popInt32(mcodeByteOrder);
+            int low = dataStackPointer.popInt32(mcodeByteOrder);
+            dataStackPointer.setInt32(1, low, mcodeByteOrder);
+            dataStackPointer.setInt32(0, high, mcodeByteOrder);
+        });
+        cFunctions.register(0x0124, "futatuSute", () -> dataStackPointer.moveSlots(4));
+        cFunctions.register(0x0125, "jyogeNibbleKoukan", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, (value & 0xffff_ff00)
+                    | ((value & 0x0f) << 4) | ((value >>> 4) & 0x0f), mcodeByteOrder);
+        });
+        cFunctions.register(0x0126, "jyogeByteKoukan", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, (value & 0xffff_0000)
+                    | ((value & 0xff) << 8) | ((value >>> 8) & 0xff), mcodeByteOrder);
+        });
+        cFunctions.registerAlias(0x0127, "jyogeByteKoukan", 0x0126);
+        cFunctions.register(0x0128, "jyogeWordKoukan", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, Integer.rotateLeft(value, 16), mcodeByteOrder);
+        });
+        cFunctions.register(0x0129, "doubleSwap", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, Integer.reverseBytes(value), mcodeByteOrder);
+        });
+        cFunctions.register(0x012a, "watasihaBigEndian", () ->
+                pushQuad(mcodeByteOrder == ByteOrder.BIG_ENDIAN ? 1 : 0));
+        cFunctions.register(0x012b, "watasihaLittleEndian", () ->
+                pushQuad(mcodeByteOrder == ByteOrder.LITTLE_ENDIAN ? 1 : 0));
+        cFunctions.register(0x012c, "jyouiNibble", () -> maskStackValue(4, 0x0f));
+        cFunctions.register(0x012d, "kaiNibble", () -> maskStackValue(0, 0x0f));
+        cFunctions.register(0x012e, "jyouiByte", () -> maskStackValue(8, 0xff));
+        cFunctions.register(0x012f, "kaiByte", () -> maskStackValue(0, 0xff));
+        cFunctions.register(0x0130, "jyouiWord", () -> maskStackValue(16, 0xffff));
+        cFunctions.register(0x0131, "kaiWord", () -> maskStackValue(0, 0xffff));
+        cFunctions.register(0x0134, "zzAnd", () -> applyStackBitwise((left, right) -> left & right));
+        cFunctions.register(0x0135, "zzOr", () -> applyStackBitwise((left, right) -> left | right));
+        cFunctions.register(0x0136, "zzXor", () -> applyStackBitwise((left, right) -> left ^ right));
+        cFunctions.register(0x0137, "zzNot", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, ~value, mcodeByteOrder);
+        });
         cFunctions.register(0x0138, "zzAndWimm", () -> {
             int mask = mcodePointer.readUnsignedWord(mcodeByteOrder);
             dataStackPointer.setInt32(1, dataStackPointer.peekInt32(1, mcodeByteOrder) & mask, mcodeByteOrder);
+        });
+        cFunctions.register(0x0139, "zzAndDimm", () -> {
+            int mask = (int) mcodePointer.readUnsignedInt(mcodeByteOrder);
+            dataStackPointer.setInt32(1, dataStackPointer.peekInt32(1, mcodeByteOrder) & mask, mcodeByteOrder);
+        });
+        cFunctions.register(0x013a, "zzOrWimm", () -> {
+            int mask = mcodePointer.readUnsignedWord(mcodeByteOrder);
+            dataStackPointer.setInt32(1, dataStackPointer.peekInt32(1, mcodeByteOrder) | mask, mcodeByteOrder);
+        });
+        cFunctions.register(0x013b, "zzOrDimm", () -> {
+            int mask = (int) mcodePointer.readUnsignedInt(mcodeByteOrder);
+            dataStackPointer.setInt32(1, dataStackPointer.peekInt32(1, mcodeByteOrder) | mask, mcodeByteOrder);
+        });
+        cFunctions.register(0x013c, "pack", () -> {
+            int low = popInteger() & 0xffff;
+            int high = dataStackPointer.peekInt32(1, mcodeByteOrder) & 0xffff;
+            dataStackPointer.setInt32(1, (high << 16) | low, mcodeByteOrder);
+        });
+        cFunctions.register(0x013d, "unpack", () -> {
+            int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+            dataStackPointer.setInt32(1, value >>> 16, mcodeByteOrder);
+            pushQuad(value & 0xffff);
         });
         cFunctions.register(0x0165, "zzWriteJvar", this::writeStringInstance);
         cFunctions.register(0x0161, "zzCtoS", this::characterToString);
@@ -313,7 +505,25 @@ public class Dispatcher {
         cFunctions.register(0x0182, "migiYoseForJinfo", this::alignStringRight);
         cFunctions.register(0x016e, "zzClearXvar", this::clearExtendedVariable);
         cFunctions.register(0x00c1, "zzHyouji", this::displayString);
-        cFunctions.register(0x00d5, "zzPointDarray", this::pointDoubleArray);
+        cFunctions.register(0x00d3, "zzPointBarray", () -> pointArray(false, 1));
+        cFunctions.register(0x00d4, "zzPointWarray", () -> pointArray(false, 2));
+        cFunctions.register(0x00d5, "zzPointDarray", () -> pointArray(false, 4));
+        cFunctions.register(0x00d6, "zzPointQarray", () -> pointArray(false, 8));
+        cFunctions.registerAlias(0x00d7, "zzPointQarray", 0x00d6);
+        cFunctions.register(0x00d8, "zzPointJXarray", () -> pointArray(false, -1));
+        cFunctions.register(0x00d9, "zzPointBarrayLocal", () -> pointArray(true, 1));
+        cFunctions.register(0x00da, "zzPointWarrayLocal", () -> pointArray(true, 2));
+        cFunctions.register(0x00db, "zzPointDarrayLocal", () -> pointArray(true, 4));
+        cFunctions.register(0x00dc, "zzPointQarrayLocal", () -> pointArray(true, 8));
+        cFunctions.registerAlias(0x00dd, "zzPointQarrayLocal", 0x00dc);
+        cFunctions.register(0x00de, "zzPointJXarrayLocal", () -> pointArray(true, -1));
+        cFunctions.register(0x00df, "zzPointConsBarray", () -> pointConstantArray(1, false));
+        cFunctions.register(0x00e0, "zzPointConsWarray", () -> pointConstantArray(2, false));
+        cFunctions.register(0x00e1, "zzPointConsDarray", () -> pointConstantArray(4, false));
+        cFunctions.register(0x00e2, "zzPointConsQarray", () -> pointConstantArray(8, false));
+        cFunctions.register(0x00e3, "zzPointConsJarray", () -> pointConstantArray(4, true));
+        cFunctions.register(0x00e8, "zzRepointTempVariableShort", this::repointTempVariableShort);
+        cFunctions.register(0x00e9, "zzRepointTempRecordShort", this::repointTempRecordShort);
         cFunctions.register(0x01d7, "itiBaitoKensaku", this::searchByte);
         cFunctions.register(0x01a5, "itiMojiMigiKiridasi", this::cutLastCharacter);
         cFunctions.register(0x01e9, "konoBaitoSu", () ->
@@ -465,62 +675,160 @@ public class Dispatcher {
         writeMemory(address, bytes);
     }
 
-    private void pointDoubleArray() {
+    private void copyMemory(boolean withResult) {
+        long targetLength = Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder));
+        int target = dataStackPointer.popInt32(mcodeByteOrder);
+        long sourceLength = Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder));
+        int source = dataStackPointer.popInt32(mcodeByteOrder);
+        long length = Math.min(sourceLength, targetLength);
+        if (length > Integer.MAX_VALUE) {
+            throw new IndexOutOfBoundsException("Copy length exceeds supported range: " + length);
+        }
+        byte[] bytes = readMemory(source, (int) length);
+        writeMemory(target, bytes);
+        if (withResult) {
+            dataStackPointer.pushInt32(addAddress(target, (int) length), mcodeByteOrder);
+            dataStackPointer.pushInt32((int) (targetLength - length), mcodeByteOrder);
+            pushQuad((int) length);
+        }
+    }
+
+    private void clearMemory() {
+        long length = Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder));
+        int address = dataStackPointer.popInt32(mcodeByteOrder);
+        if (length > Integer.MAX_VALUE) {
+            throw new IndexOutOfBoundsException("Clear length exceeds supported range: " + length);
+        }
+        byte[] bytes = readMemory(address, (int) length);
+        Arrays.fill(bytes, (byte) 0);
+        writeMemory(address, bytes);
+    }
+
+    private void pointAddress(int address) {
+        int position = address & ADDRESS_MASK;
+        int region = address & ~ADDRESS_MASK;
+        if (region == 0) {
+            dataPointer.pointMcode(mcodePointer, position);
+        } else if (region == DATA_ADDRESS) {
+            dataPointer.seek(position);
+        } else {
+            dataPointer.pointStack(region == DATA_STACK_ADDRESS ? dataStackPointer : returnStackPointer, position);
+        }
+    }
+
+    private int readAddressOffset() {
         long offset = mcodePointer.readUnsignedInt(mcodeByteOrder);
-        long elements = mcodePointer.readUnsignedInt(mcodeByteOrder);
+        if (offset > ADDRESS_MASK) {
+            throw new IndexOutOfBoundsException("Address offset exceeds supported range: " + offset);
+        }
+        return (int) offset;
+    }
+
+    private void repointTempVariableShort() {
+        int offset = readAddressOffset();
         dataStackPointer.popInt32(mcodeByteOrder);
-        long index = Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder));
+        int address = dataStackPointer.popInt32(mcodeByteOrder);
+        pointAddress(addAddress(address, offset));
+    }
+
+    private void repointTempRecordShort() {
+        int offset = readAddressOffset();
+        int size = (int) mcodePointer.readUnsignedInt(mcodeByteOrder);
+        int address = dataStackPointer.peekInt32(1, mcodeByteOrder);
+        dataStackPointer.setInt32(1, addAddress(address, offset), mcodeByteOrder);
+        dataStackPointer.setInt32(0, size, mcodeByteOrder);
+    }
+
+    private void pointConstantArray(int width, boolean string) {
+        long table = mcodePointer.readUnsignedInt(mcodeByteOrder);
+        if (table > ADDRESS_MASK) {
+            throw new IndexOutOfBoundsException("Constant array table exceeds supported range: " + table);
+        }
+        int elements = readMemoryValue((int) table, Short.BYTES);
+        long index = Integer.toUnsignedLong(popInteger());
+        if (index == 0 || index > elements) {
+            throw new IndexOutOfBoundsException("Array index " + index + " outside 1.." + elements);
+        }
+        long element = table + Short.BYTES + (index - 1) * width;
+        if (element > ADDRESS_MASK) {
+            throw new IndexOutOfBoundsException("Constant array address exceeds supported range: " + element);
+        }
+        int address = (int) element;
+        if (string) {
+            long location = Integer.toUnsignedLong(readMemoryValue(address, Integer.BYTES));
+            if (location > ADDRESS_MASK) {
+                throw new IndexOutOfBoundsException("Constant string address exceeds supported range: " + location);
+            }
+            address = (int) location;
+        }
+        mcodePointer.requireRange(address, string ? 2 * Integer.BYTES : width);
+        dataPointer.pointMcode(mcodePointer, address);
+    }
+
+    private void pointArray(boolean local, int width) {
+        long offset = local ? mcodePointer.readUnsignedWord(mcodeByteOrder)
+                : mcodePointer.readUnsignedInt(mcodeByteOrder);
+        long elements = local ? mcodePointer.readUnsignedWord(mcodeByteOrder)
+                : mcodePointer.readUnsignedInt(mcodeByteOrder);
+        long size = width >= 0 ? width : local ? mcodePointer.readUnsignedWord(mcodeByteOrder)
+                : mcodePointer.readUnsignedInt(mcodeByteOrder);
+        long index = Integer.toUnsignedLong(popInteger());
         if (index == 0 || index > elements) {
             throw new IndexOutOfBoundsException("Array index " + index + " is outside 1.." + elements);
         }
-        long address = Math.addExact(offset, Math.multiplyExact(index - 1, Integer.BYTES));
+        long address = Math.addExact(offset, Math.multiplyExact(index - 1, size));
         if (address > Integer.MAX_VALUE) {
             throw new IndexOutOfBoundsException("Array address exceeds supported range: " + address);
         }
-        dataPointer.seek((int) address);
+        if (local) {
+            dataPointer.pointStack(returnStackPointer, returnStackPointer.localAddress((int) address));
+        } else {
+            dataPointer.seek((int) address);
+        }
     }
 
-    private void writeByteVariable() {
-        pointDataFromMcode();
-        dataStackPointer.popInt32(mcodeByteOrder);
-        dataPointer.writeByte(dataStackPointer.popInt32(mcodeByteOrder) & 0xff);
+    private void writeDataVariable(int width) {
+        int address = readDataAddressFromMcode();
+        writeMemoryValue(address, width, popInteger());
     }
 
-    private void writeWordVariable() {
-        pointDataFromMcode();
-        dataStackPointer.popInt32(mcodeByteOrder);
-        dataPointer.writeUnsignedShort(dataStackPointer.popInt32(mcodeByteOrder) & 0xffff, mcodeByteOrder);
+    private void writeDataPair(int address, boolean topFirst) {
+        int top = dataStackPointer.popInt32(mcodeByteOrder);
+        int next = dataStackPointer.popInt32(mcodeByteOrder);
+        writeMemoryValue(address, 4, topFirst ? top : next);
+        writeMemoryValue(addAddress(address, 4), 4, topFirst ? next : top);
     }
 
-    private void writeDoubleVariable() {
-        pointDataFromMcode();
-        dataStackPointer.popInt32(mcodeByteOrder);
-        dataPointer.writeUnsignedInt(Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder)),
-                mcodeByteOrder);
+    private long readAccessLong() {
+        return ByteBuffer.wrap(readMemory(accessAddress(), Long.BYTES)).order(mcodeByteOrder).getLong();
     }
 
-    private void writeLongVariable() {
-        pointDataFromMcode();
-        int low = dataStackPointer.popInt32(mcodeByteOrder);
-        int high = dataStackPointer.popInt32(mcodeByteOrder);
-        dataPointer.writeUnsignedLongPair(Integer.toUnsignedLong(high), Integer.toUnsignedLong(low),
-                mcodeByteOrder);
+    private void writeAccessLong(long value) {
+        byte[] bytes = ByteBuffer.allocate(Long.BYTES).order(mcodeByteOrder).putLong(value).array();
+        writeMemory(accessAddress(), bytes);
     }
 
-    private void writeQuadVariable() {
-        pointDataFromMcode();
-        int first = dataStackPointer.popInt32(mcodeByteOrder);
-        int second = dataStackPointer.popInt32(mcodeByteOrder);
-        dataPointer.writeUnsignedLongPair(Integer.toUnsignedLong(first), Integer.toUnsignedLong(second),
-                mcodeByteOrder);
+    private void adjustAccessInteger(int width, boolean subtract) {
+        int address = accessAddress();
+        int value = readMemoryValue(address, width);
+        int operand = popInteger();
+        writeMemoryValue(address, width, subtract ? value - operand : value + operand);
     }
 
-    private void writeStringVariable() {
-        pointDataFromMcode();
-        int count = dataStackPointer.popInt32(mcodeByteOrder);
-        int address = dataStackPointer.popInt32(mcodeByteOrder);
-        dataPointer.writeUnsignedLongPair(Integer.toUnsignedLong(count), Integer.toUnsignedLong(address),
-                mcodeByteOrder);
+    private void adjustAccessLong(boolean subtract) {
+        long value = readAccessLong();
+        long high = dataStackPointer.popInt32(mcodeByteOrder);
+        long low = Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder));
+        long operand = (high << 32) | low;
+        writeAccessLong(subtract ? value - operand : value + operand);
+    }
+
+    private void adjustAccessFloat(boolean subtract) {
+        double value = Double.longBitsToDouble(readAccessLong());
+        long low = Integer.toUnsignedLong(dataStackPointer.popInt32(mcodeByteOrder));
+        long high = dataStackPointer.popInt32(mcodeByteOrder);
+        double operand = Double.longBitsToDouble((high << 32) | low);
+        writeAccessLong(Double.doubleToRawLongBits(subtract ? value - operand : value + operand));
     }
 
     private void writeLocalVariable(int width) {
@@ -529,54 +837,42 @@ public class Dispatcher {
         writeMemoryValue(address, width, dataStackPointer.popInt32(mcodeByteOrder));
     }
 
-    private void writeLocalPair(boolean topFirst) {
-        int address = localAddress(mcodePointer.readUnsignedWord(mcodeByteOrder));
-        int top = dataStackPointer.popInt32(mcodeByteOrder);
-        int next = dataStackPointer.popInt32(mcodeByteOrder);
-        writeMemoryValue(address, 4, topFirst ? top : next);
-        writeMemoryValue(addAddress(address, 4), 4, topFirst ? next : top);
-    }
-
-    private void pointDataFromMcode() {
+    private int readDataAddressFromMcode() {
         long offset = mcodePointer.readUnsignedInt(mcodeByteOrder);
-        if (offset > Integer.MAX_VALUE) {
-            throw new IllegalStateException("Data offset exceeds supported range: " + offset);
+        if (offset > ADDRESS_MASK) {
+            throw new IndexOutOfBoundsException("Data address exceeds supported range: " + offset);
         }
-        dataPointer.seek((int) offset);
+        return DATA_ADDRESS | (int) offset;
     }
 
-    private void readWordVariable() {
-        pointDataFromMcode();
-        pushQuad(dataPointer.readUnsignedShort(mcodeByteOrder));
+    private void readDataVariable(int width) {
+        pushQuad(readMemoryValue(readDataAddressFromMcode(), width));
     }
 
-    private void readDoubleVariable() {
-        pointDataFromMcode();
-        pushQuad((int) dataPointer.readUnsignedInt(mcodeByteOrder));
+    private void readDataPair(int address, boolean reverse) {
+        int first = readMemoryValue(address, 4);
+        int second = readMemoryValue(addAddress(address, 4), 4);
+        dataStackPointer.pushInt32(reverse ? second : first, mcodeByteOrder);
+        dataStackPointer.pushInt32(reverse ? first : second, mcodeByteOrder);
     }
 
-    private void readStringVariable() {
-        pointDataFromMcode();
-        int start = dataPointer.position();
-        long length = dataPointer.readUnsignedIntAt(start, mcodeByteOrder);
-        long margin = dataPointer.readUnsignedIntAt(Math.addExact(start, Integer.BYTES), mcodeByteOrder);
-        long address = Math.addExact(Math.addExact(start, 2L * Integer.BYTES), margin);
-        if (length > Integer.MAX_VALUE || address > Integer.MAX_VALUE) {
+    private void readStringVariable(int start) {
+        long length = Integer.toUnsignedLong(readMemoryValue(start, 4));
+        long margin = Integer.toUnsignedLong(readMemoryValue(addAddress(start, 4), 4));
+        if (length > Integer.MAX_VALUE || margin > Integer.MAX_VALUE) {
             throw new IllegalStateException("String variable metadata exceeds supported range");
         }
-        dataStackPointer.pushInt32(DATA_ADDRESS | (int) address, mcodeByteOrder);
+        int address = addAddress(addAddress(start, 8), (int) margin);
+        dataStackPointer.pushInt32(address, mcodeByteOrder);
         dataStackPointer.pushInt32((int) length, mcodeByteOrder);
     }
 
     private void readLocalVariable(int width) {
-        int address = localAddress(mcodePointer.readUnsignedWord(mcodeByteOrder));
-        pushQuad(readMemoryValue(address, width));
+        pushQuad(readMemoryValue(readLocalAddressFromMcode(), width));
     }
 
-    private void readLocalStringInfo() {
-        int address = localAddress(mcodePointer.readUnsignedWord(mcodeByteOrder));
-        dataStackPointer.pushInt32(readMemoryValue(addAddress(address, 4), 4), mcodeByteOrder);
-        dataStackPointer.pushInt32(readMemoryValue(address, 4), mcodeByteOrder);
+    private int readLocalAddressFromMcode() {
+        return localAddress(mcodePointer.readUnsignedWord(mcodeByteOrder));
     }
 
     private void endExecute() {
@@ -597,6 +893,17 @@ public class Dispatcher {
         int returnAddress = returnStackPointer.peekInt32(localSlots - 1, mcodeByteOrder);
         returnStackPointer.moveSlots(localSlots);
         mcodePointer.seek(returnAddress);
+    }
+
+    private void conditionalExit(boolean exitOnNonzero, Integer exitValue) {
+        int condition = popInteger();
+        int frameSlots = mcodePointer.readUnsignedWord(mcodeByteOrder);
+        if ((condition != 0) == exitOnNonzero) {
+            if (exitValue != null) {
+                pushQuad(exitValue);
+            }
+            exitFrame(frameSlots);
+        }
     }
 
     private void processExit() {
@@ -636,11 +943,18 @@ public class Dispatcher {
         return dataStackPointer.popInt32(mcodeByteOrder);
     }
 
-    private void pushStringLiteral() {
+    private void pushQuadLiteral() {
+        int fraction = (int) mcodePointer.readUnsignedInt(mcodeByteOrder);
+        int integer = (int) mcodePointer.readUnsignedInt(mcodeByteOrder);
+        dataStackPointer.pushInt32(integer, mcodeByteOrder);
+        dataStackPointer.pushInt32(fraction, mcodeByteOrder);
+    }
+
+    private void pushStringLiteral(boolean odd) {
         int length = mcodePointer.readUnsignedWord(mcodeByteOrder);
         dataStackPointer.pushInt32(mcodePointer.position(), mcodeByteOrder);
         dataStackPointer.pushInt32(length, mcodeByteOrder);
-        mcodePointer.seek(Math.addExact(mcodePointer.position(), length));
+        mcodePointer.seek(Math.addExact(mcodePointer.position(), length + (odd ? 1 : 0)));
     }
 
     private void splitStringInfo() {
@@ -667,9 +981,15 @@ public class Dispatcher {
         dataStackPointer.pushInt32(firstHigh, mcodeByteOrder);
     }
 
-    private void byteLoad() {
+    private void loadMemoryValue(int width) {
         int address = dataStackPointer.peekInt32(1, mcodeByteOrder);
-        dataStackPointer.setInt32(1, readMemoryValue(address, 1), mcodeByteOrder);
+        dataStackPointer.setInt32(1, readMemoryValue(address, width), mcodeByteOrder);
+    }
+
+    private void storeMemoryValue(int width) {
+        int address = popInteger();
+        int value = popInteger();
+        writeMemoryValue(address, width, value);
     }
 
     private void characterToString() {
@@ -724,7 +1044,7 @@ public class Dispatcher {
     }
 
     private int accessAddress() {
-        int region = dataPointer.stack() == null ? DATA_ADDRESS
+        int region = dataPointer.pointsToMcode() ? 0 : dataPointer.stack() == null ? DATA_ADDRESS
                 : dataPointer.stack() == dataStackPointer ? DATA_STACK_ADDRESS : RETURN_STACK_ADDRESS;
         int position = dataPointer.position();
         if (position < 0 || position > ADDRESS_MASK) {
@@ -926,9 +1246,20 @@ public class Dispatcher {
         dataStackPointer.setInt32(1, value + adjustment, mcodeByteOrder);
     }
 
+    private void maskStackValue(int shift, int mask) {
+        int value = dataStackPointer.peekInt32(1, mcodeByteOrder);
+        dataStackPointer.setInt32(1, (value >>> shift) & mask, mcodeByteOrder);
+    }
+
+    private void applyStackBitwise(IntBinaryOperator operation) {
+        int right = popInteger();
+        int left = dataStackPointer.peekInt32(1, mcodeByteOrder);
+        dataStackPointer.setInt32(1, operation.applyAsInt(left, right), mcodeByteOrder);
+    }
+
     private void ifBranch() {
         dataStackPointer.popInt32(mcodeByteOrder);
-        if (dataStackPointer.popInt32(mcodeByteOrder) >= 1) {
+        if (dataStackPointer.popInt32(mcodeByteOrder) != 0) {
             mcodePointer.seek(Math.addExact(mcodePointer.position(), Short.BYTES));
         } else {
             mcodePointer.seek(Math.addExact(mcodePointer.position(),
@@ -938,7 +1269,7 @@ public class Dispatcher {
 
     private void notIfBranch() {
         dataStackPointer.popInt32(mcodeByteOrder);
-        if (dataStackPointer.popInt32(mcodeByteOrder) >= 1) {
+        if (dataStackPointer.popInt32(mcodeByteOrder) != 0) {
             mcodePointer.seek(Math.addExact(mcodePointer.position(),
                     mcodePointer.peekSignedWord(mcodeByteOrder)));
         } else {
@@ -957,6 +1288,10 @@ public class Dispatcher {
             returnStackPointer.pushInt32(1, mcodeByteOrder);
             mcodePointer.seek(Math.addExact(mcodePointer.position(), Short.BYTES));
         }
+    }
+
+    private void pushReturnCount(int depth, int adjustment) {
+        pushQuad(returnStackPointer.peekInt32(depth, mcodeByteOrder) + adjustment);
     }
 
     private void loop() {

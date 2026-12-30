@@ -7,6 +7,7 @@ public class AccessPointer {
     private final byte[] data;
     private int index;
     private StackPointer stack;
+    private MCodePointer mcode;
 
     public AccessPointer(byte[] data, int index) {
         this.data = Objects.requireNonNull(data, "data");
@@ -16,6 +17,19 @@ public class AccessPointer {
     public int readUnsignedByte() {
         requireRange(index, 1);
         return readAt(index++);
+    }
+
+    int peekUnsignedByte() {
+        requireRange(index, 1);
+        return readAt(index);
+    }
+
+    void writeCurrentByte(int value) {
+        if (value < 0 || value > 0xFF) {
+            throw new IllegalArgumentException("Byte value is outside 0..255: " + value);
+        }
+        requireRange(index, 1);
+        writeAt(index, value);
     }
 
     public void writeByte(int value) {
@@ -118,16 +132,29 @@ public class AccessPointer {
         }
         index = offset;
         stack = null;
+        mcode = null;
     }
 
     void pointStack(StackPointer target, int address) {
-        stack = Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(target, "target").readAddressByte(address);
+        stack = target;
+        mcode = null;
         index = address;
-        requireRange(index, 1);
+    }
+
+    void pointMcode(MCodePointer target, int address) {
+        Objects.requireNonNull(target, "target").requireRange(address, 1);
+        mcode = target;
+        stack = null;
+        index = address;
     }
 
     StackPointer stack() {
         return stack;
+    }
+
+    boolean pointsToMcode() {
+        return mcode != null;
     }
 
     byte[] dataBytesAt(int offset, int length) {
@@ -148,12 +175,22 @@ public class AccessPointer {
         return index;
     }
 
+    void advance(int length) {
+        if (length < 0) {
+            throw new IllegalArgumentException("Advance length must not be negative");
+        }
+        requireRange(index, length);
+        index = Math.addExact(index, length);
+    }
+
     public int length() {
         return data.length;
     }
 
     private void requireRange(int offset, int length) {
-        if (stack != null) {
+        if (mcode != null) {
+            mcode.requireRange(offset, length);
+        } else if (stack != null) {
             for (int i = 0; i < length; i++) {
                 stack.readAddressByte(Math.addExact(offset, i));
             }
@@ -163,11 +200,16 @@ public class AccessPointer {
     }
 
     private int readAt(int offset) {
+        if (mcode != null) {
+            return mcode.readUnsignedByteAt(offset);
+        }
         return stack == null ? Byte.toUnsignedInt(data[offset]) : stack.readAddressByte(offset);
     }
 
     private void writeAt(int offset, int value) {
-        if (stack == null) {
+        if (mcode != null) {
+            mcode.writeByteAt(offset, value);
+        } else if (stack == null) {
             data[offset] = (byte) value;
         } else {
             stack.writeAddressByte(offset, value);
