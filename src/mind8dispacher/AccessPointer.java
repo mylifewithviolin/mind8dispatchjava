@@ -143,7 +143,7 @@ public class AccessPointer {
     }
 
     void pointMcode(MCodePointer target, int address) {
-        Objects.requireNonNull(target, "target").requireRange(address, 1);
+        Objects.requireNonNull(target, "target").requireRange(address, 0);
         mcode = target;
         stack = null;
         index = address;

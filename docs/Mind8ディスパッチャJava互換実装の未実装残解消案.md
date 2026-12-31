@@ -14,7 +14,9 @@
 
 完了の基準は、全743番号を機械照合し、実装済み番号の意味・副作用・スタック効果をC/C#の資料またはC実行物と照合し、残件を明確に分類したうえで再現可能な回帰検証を通すことである。
 
-## 2. 現在の確定状態
+## 2. 計画作成時点の確定状態
+
+この節の143登録・未登録600件・回帰32件は計画作成時点の基準値であり、再開実行後の現在値ではない。最新の集計、区切りごとの追加範囲、同一JVM/別プロセスそれぞれの実測結果と残課題は、[未実装残解消完了レポート](Mind8ディスパッチャJava互換実装の未実装残解消完了レポート.md)の「最新到達点」を参照する。
 
 次の状態は完了レポート群で確認された事実である。
 
@@ -308,11 +310,33 @@ Javaの符号付き演算をC互換の符号なしワードへ変換する箇所
 ## 9. 再実行コマンド
 
 ```powershell
-javac -encoding UTF-8 -d build src\mind8dispacher\*.java tests\mind8dispacher\RegressionTests.java
+javac -encoding UTF-8 -d build src\mind8dispacher\*.java tests\mind8dispacher\*.java
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 java -cp build mind8dispacher.RegressionTests
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
+
+命令登録を変更した場合は、回帰実行前に `java -cp build mind8dispacher.FunctionAudit` を実行して中間コード対応表を再生成する。通常回帰は表を自動更新せず、現行登録との不一致を検出する。
+
+ローカルにC基準実行物がある場合の追加比較:
+
+```powershell
+java -cp build mind8dispacher.ReferenceComparisonTests C:\pmind\kernel\obj\kernel.exe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+この差分テストは固定ハッシュ付き合成MCOを使う部分比較であり、全743番号の完全検証ではない。現状はリトルエンディアン環境のみを対象とする。
+
+外部JVMの起動遅延と命令の意味検証を切り分ける補助モード:
+
+```powershell
+java -cp build mind8dispacher.RegressionTests --in-process-java
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+java -cp build mind8dispacher.ReferenceComparisonTests C:\pmind\kernel\obj\kernel.exe --in-process-java
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+この明示オプションではJava側だけを同一JVM内の `Dispatcher.run` で実行し、終了値とstdout・stderrの生バイトを検査する。C側は従来どおり別プロセスで実行する。既定の別プロセス方式、30秒上限、失敗判定は変更せず、自動フォールバックもしない。同一JVMモードの成功はJavaプロセス起動・`System.exit` の検証や、別プロセス方式で発生した失敗の解消を意味しない。結果はモード別に報告する。
 
 各fixtureを個別に実行する例:
 
